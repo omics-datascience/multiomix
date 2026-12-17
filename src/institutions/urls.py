@@ -25,3 +25,4 @@ urlpatterns = [
         name='add_remove_user_to_institution'
     )
 ]
+# Temporary comment for CodeQL PR validation.
