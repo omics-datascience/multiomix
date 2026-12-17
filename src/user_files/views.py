@@ -7,6 +7,7 @@ from django.db.models import Q, Count, QuerySet
 from django.http import HttpRequest, HttpResponse, Http404
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
+import pandas as pd
 from rest_framework import generics, permissions, filters
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.views import APIView
@@ -131,6 +132,107 @@ class UserFileHeaders(APIView):
         """
         list_of_header = user_file.get_column_names()
         return Response(list_of_header)
+
+
+class UserFilePreview(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk: int):
+        user_file = get_object_or_404(
+            get_user_files(request.user, public_only=False, private_only=False, with_survival_only=False),
+            pk=pk
+        )
+
+        total_rows = 0
+        total_columns = 0
+        preview_rows = []
+        preview_columns = []
+        try:
+            file_path = user_file.file_obj.file.name
+            if user_file.is_xlsx:
+                if file_path.lower().endswith('.xls'):
+                    import xlrd
+
+                    workbook = xlrd.open_workbook(file_path, on_demand=True)
+                    try:
+                        sheet = workbook.sheet_by_index(0)
+                        total_rows = max(sheet.nrows - 1, 0)
+                        total_columns = sheet.ncols
+                    finally:
+                        workbook.release_resources()
+                else:
+                    from openpyxl import load_workbook
+
+                    workbook = load_workbook(file_path, read_only=True, data_only=True)
+                    try:
+                        sheet = workbook.worksheets[0]
+                        total_rows = max(sheet.max_row - 1, 0)
+                        total_columns = sheet.max_column
+                    finally:
+                        workbook.close()
+            else:
+                csv_options = {'sep': None, 'engine': 'python'}
+                total_columns = len(pd.read_csv(file_path, nrows=0, **csv_options).columns)
+                # Count parsed records in chunks to handle blank lines and quoted newlines.
+                with pd.read_csv(file_path, usecols=[0], dtype=str, chunksize=100000, **csv_options) as chunks:
+                    total_rows = sum(len(chunk) for chunk in chunks)
+
+            if total_columns:
+                column_count = min(total_columns, 20)
+                options = {
+                    'nrows': 20,
+                    'usecols': list(range(column_count)),
+                    'index_col': 0,
+                    'decimal': user_file.decimal_separator
+                }
+                if user_file.is_xlsx:
+                    dataframe = pd.read_excel(file_path, sheet_name=0, **options)
+                else:
+                    dataframe = pd.read_csv(file_path, **csv_options, **options)
+
+                preview_columns = [str(dataframe.index.name or '')]
+                preview_columns.extend(str(column) for column in dataframe.columns)
+                preview_columns = preview_columns[:20]
+                safe_dataframe = dataframe.astype(object).where(pd.notna(dataframe), None)
+                for index, values in zip(safe_dataframe.index.tolist(), safe_dataframe.values.tolist()):
+                    row = [index, *values][:20]
+                    preview_rows.append([
+                        None if pd.isna(value) else value.item() if hasattr(value, 'item') else value
+                        for value in row
+                    ])
+        except pd.errors.EmptyDataError:
+            total_rows = 0
+            total_columns = 0
+        except Exception:
+            return Response(
+                {'detail': 'The file preview could not be read.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        tag = user_file.tag
+        file_metadata = {
+            'id': user_file.pk,
+            'name': user_file.name,
+            'description': user_file.description,
+            'file_type': user_file.file_type,
+            'file_type_label': user_file.get_file_type_display(),
+            'tag': tag.name if tag else None,
+            'institutions': list(user_file.institutions.values_list('name', flat=True)),
+            'tissue': user_file.tissue.name if user_file.tissue else None,
+            'is_public': user_file.is_public,
+            'is_cpg_site_id': user_file.is_cpg_site_id,
+            'platform': user_file.platform,
+            'survival_columns': list(user_file.survival_columns.values('time_column', 'event_column'))
+        }
+        return Response({
+            'file': file_metadata,
+            'preview': {
+                'columns': preview_columns,
+                'rows': preview_rows,
+                'total_rows': total_rows,
+                'total_columns': total_columns
+            }
+        })
 
 
 class UserFileList(generics.ListAPIView):
