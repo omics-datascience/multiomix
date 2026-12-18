@@ -95,6 +95,12 @@ All the scripts mentioned below must be run inside the `src/frontend/static/fron
 
 To check no breaking changes when you are working on Multiomix, you can run `npm run check-all`. This command will run both ESLint and Typescript checks.
 
+### CodeQL security analysis
+
+Multiomix uses [CodeQL](https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning) through GitHub's default setup to detect potential security vulnerabilities and coding errors. It analyzes Python, JavaScript/TypeScript, and GitHub Actions workflows.
+
+CodeQL runs automatically on internal pull requests targeting `dev` or `main`, and on pushes to these branches. Analysis results are available in the pull request's **Checks** tab and under **Security and quality > Code scanning** in the repository. Review any findings before merging. CodeQL is currently configured as an informational check on `dev`.
+
 
 ## Considerations
 
