@@ -101,6 +101,8 @@ Multiomix uses [CodeQL](https://docs.github.com/en/code-security/concepts/code-s
 
 CodeQL runs automatically on internal pull requests targeting `dev` or `main`, and on pushes to these branches. Analysis results are available in the pull request's **Checks** tab and under **Security and quality > Code scanning** in the repository. Review any findings before merging. CodeQL is currently configured as an informational check on `dev`.
 
+The `CodeQL PR summary` workflow also posts a comment on internal pull requests targeting `dev` or `main`, including when all analyses pass. It updates the same comment on every new commit with the status of each language analysis, the CodeQL security check, and links to the results. If analysis is still pending when the workflow times out, the comment reports that status and directs contributors to the PR checks. The workflow uses GitHub's built-in token and requires no additional secrets. Default setup excludes pull requests from forks.
+
 
 ## Considerations
 
