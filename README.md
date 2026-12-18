@@ -95,6 +95,33 @@ All the scripts mentioned below must be run inside the `src/frontend/static/fron
 
 To check no breaking changes when you are working on Multiomix, you can run `npm run check-all`. This command will run both ESLint and Typescript checks.
 
+### CodeQL security analysis
+
+Multiomix uses [CodeQL](https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning) through GitHub's default setup to detect potential security vulnerabilities and coding errors. It analyzes Python, JavaScript/TypeScript, and GitHub Actions workflows.
+
+CodeQL runs automatically on internal pull requests targeting `dev` or `main`, and on pushes to these branches. Analysis results are available in the pull request's **Checks** tab and under **Security and quality > Code scanning** in the repository. Review any findings before merging. CodeQL is currently configured as an informational check on `dev`.
+
+The `CodeQL PR summary` workflow also posts a comment on internal pull requests targeting `dev` or `main`, including when all analyses pass. It updates the same comment on every new commit with the status of each language analysis, the CodeQL security check, and links to the results. If analysis is still pending when the workflow times out, the comment reports that status and directs contributors to the PR checks. The workflow uses GitHub's built-in token and requires no additional secrets. Default setup excludes pull requests from forks.
+
+#### Rule catalog and coverage
+
+GitHub maintains the CodeQL queries used to analyze the repository. The exact set of rules depends on the selected query suite and CodeQL version. The official [CodeQL rule catalog](https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-queries/built-in-queries) includes the following language-specific lists:
+
+- [Python queries](https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-queries/python-built-in-queries)
+- [JavaScript and TypeScript queries](https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-queries/javascript-typescript-built-in-queries)
+- [GitHub Actions queries](https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-queries/actions-built-in-queries)
+
+To inspect the rules actually used, open **Security and quality > Code scanning > Tool status** in the repository, select CodeQL and the relevant configuration, then select **Download list of rules used**. The [tool status page](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/manage-your-configuration/use-the-tools-status-page-for-code-scanning) also provides file coverage by language and analysis errors. Review existing alerts in the Code scanning dashboard in addition to the results reported on each pull request.
+
+#### Configuring CodeQL
+
+Repository administrators can change the languages and query suite in **Settings > Advanced Security > CodeQL analysis > View CodeQL configuration > Edit**. Default setup supports two [built-in query suites](https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-query-suites):
+
+- `default` runs high-precision queries with relatively few false positives.
+- `security-extended` includes additional queries and may report more false positives.
+
+Select **Save changes** to apply the configuration and start a new analysis. See GitHub's [default setup configuration guide](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/manage-your-configuration/edit-default-setup) for more details. The `CodeQL PR summary` workflow retrieves and displays the resulting analysis status from GitHub.
+
 
 ## Considerations
 

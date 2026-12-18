@@ -1,0 +1,142 @@
+name: CodeQL PR summary
+
+on:
+  pull_request:
+    branches: [dev, main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  actions: read
+  checks: read
+  pull-requests: write
+
+concurrency:
+  group: codeql-summary-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  summarize:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Update CodeQL summary comment
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const repo = context.repo;
+            const pr = context.payload.pull_request;
+            const sha = pr.head.sha;
+            const marker = '<!-- multiomix-codeql-summary -->';
+            const languages = {
+              python: 'Python',
+              'javascript-typescript': 'JavaScript/TypeScript',
+              actions: 'GitHub Actions',
+            };
+
+            // Only the current head commit may publish results for this PR.
+            async function isCurrentPR() {
+              const { data } = await github.rest.pulls.get({
+                ...repo, pull_number: pr.number,
+              });
+              return data.state === 'open' && data.head.sha === sha;
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...repo, issue_number: pr.number, per_page: 100,
+            });
+            let commentId = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' &&
+              comment.body?.startsWith(marker)
+            )?.id;
+
+            async function publish(body) {
+              if (!(await isCurrentPR())) return false;
+              if (commentId) {
+                await github.rest.issues.updateComment({
+                  ...repo, comment_id: commentId, body,
+                });
+              } else {
+                const { data } = await github.rest.issues.createComment({
+                  ...repo, issue_number: pr.number, body,
+                });
+                commentId = data.id;
+              }
+              return true;
+            }
+
+            function statusOf(check, fallback = 'Waiting') {
+              if (!check) return fallback;
+              if (check.status !== 'completed') return '⏳ ' + check.status;
+              if (check.conclusion === 'success') return '✅ Passed';
+              if (check.conclusion === 'failure') return '❌ Failed';
+              return '⚠️ ' + (check.conclusion ?? 'Unknown');
+            }
+
+            function summary(run, jobs, aggregate, timedOut = false) {
+              const lines = [
+                marker,
+                '### CodeQL analysis',
+                '',
+                `Commit: \`${sha.slice(0, 7)}\``,
+                '',
+                '| Analysis | Result |',
+                '| --- | --- |',
+              ];
+              for (const [language, label] of Object.entries(languages)) {
+                const job = jobs.find(job => job.name === `Analyze (${language})`);
+                const fallback = run?.status === 'completed' ? '⚠️ Not reported' : '⏳ Waiting';
+                lines.push(`| ${label} | ${statusOf(job, fallback)} |`);
+              }
+              const checkFallback = run?.status === 'completed' && run.conclusion !== 'success'
+                ? '⚠️ Unavailable' : '⏳ Waiting';
+              lines.push('', `**Analysis run:** ${statusOf(run, '⏳ Waiting')}`);
+              lines.push('', `**CodeQL security check:** ${statusOf(aggregate, checkFallback)}`);
+              if (run) lines.push('', `[View analysis run](${run.html_url})`);
+              if (aggregate) lines.push('', `[View security check](${aggregate.html_url})`);
+              if (timedOut) lines.push('', '⚠️ Timed out waiting for a complete CodeQL result. See the PR Checks tab for the latest status.');
+              return lines.join('\n');
+            }
+
+            if (!(await publish(summary(null, [], null)))) return;
+
+            const deadline = Date.now() + 12 * 60 * 1000;
+            let run;
+            let jobs = [];
+            let aggregate;
+            while (Date.now() < deadline) {
+              if (!(await isCurrentPR())) return;
+
+              // Default Setup runs a managed workflow with a PR-specific ref.
+              const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+                ...repo, head_sha: sha, event: 'dynamic', per_page: 100,
+              });
+              run = runs.find(candidate =>
+                candidate.path === 'dynamic/github-code-scanning/codeql' &&
+                candidate.head_branch === `refs/pull/${pr.number}/head`
+              );
+
+              if (run) {
+                jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+                  ...repo, run_id: run.id, filter: 'latest', per_page: 100,
+                });
+                const checks = await github.paginate(github.rest.checks.listForRef, {
+                  ...repo, ref: sha, check_name: 'CodeQL', per_page: 100,
+                });
+                aggregate = checks.find(check =>
+                  check.app?.slug === 'github-advanced-security' &&
+                  check.pull_requests?.some(pull => pull.number === pr.number)
+                );
+
+                if (run.status === 'completed' &&
+                    (run.conclusion !== 'success' || aggregate?.status === 'completed')) {
+                  await publish(summary(run, jobs, aggregate));
+                  return;
+                }
+              }
+
+              await new Promise(resolve => setTimeout(resolve, 15000));
+            }
+
+            await publish(summary(run, jobs, aggregate, true));
+            core.warning('Timed out waiting for CodeQL results.');
