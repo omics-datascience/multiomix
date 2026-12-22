@@ -1,6 +1,6 @@
 import React from 'react'
 import { Base } from '../Base'
-import { Grid, Header, Button, Modal, DropdownItemProps, Table, Icon } from 'semantic-ui-react'
+import { Grid, Header, Button, Modal, DropdownItemProps, Table, Icon, Loader, Message } from 'semantic-ui-react'
 import { DjangoTag, DjangoUserFile, TagType, DjangoInstitution, DjangoMethylationPlatform, DjangoResponseUploadUserFileError, DjangoUserFileUploadErrorInternalCode, DjangoSurvivalColumnsTupleSimple, RowHeader, DjangoTissue, DjangoInstitutionSimple } from '../../utils/django_interfaces'
 import ky, { HTTPError } from 'ky'
 import { getDjangoHeader, alertGeneralError, getFileTypeSelectOptions, formatDateLocale, getFileTypeName, getInputFileCSVColumns, getUserTagsByType, getDefaultNewTag } from '../../utils/util_functions'
@@ -35,6 +35,27 @@ declare const urlChunkUploadComplete: string
 declare const downloadFileURL: string
 declare const downloadFileHeaders: string
 
+interface UserFilePreviewResponse {
+    file: {
+        name: string,
+        description: Nullable<string>,
+        file_type_label: string,
+        tag: Nullable<string>,
+        institutions: string[],
+        tissue: Nullable<string>,
+        is_public: boolean,
+        is_cpg_site_id: boolean,
+        platform: Nullable<number>,
+        survival_columns: Array<{ time_column: string, event_column: string }>
+    },
+    preview: {
+        columns: string[],
+        rows: unknown[][],
+        total_rows: number,
+        total_columns: number
+    }
+}
+
 /**
  * New File Form fields
  */
@@ -68,6 +89,10 @@ interface FilesManagerState {
     uploadState: Nullable<UploadState>
     /** Possible values for survival tuple */
     survivalTuplesPossiblesValues: string[],
+    showPreviewModal: boolean,
+    loadingPreview: boolean,
+    previewError: boolean,
+    filePreview: Nullable<UserFilePreviewResponse>,
     tissues: DjangoTissue[],
     newTag: DjangoTag,
     showDeleteTagModal: boolean,
@@ -108,6 +133,10 @@ class FilesManager extends React.Component<FilesManagerProps, FilesManagerState>
             uploadPercentage: 0,
             uploadState: null,
             survivalTuplesPossiblesValues: [],
+            showPreviewModal: false,
+            loadingPreview: false,
+            previewError: false,
+            filePreview: null,
             tissues: [],
             newTag: getDefaultNewTag(),
             showDeleteTagModal: false,
@@ -370,6 +399,109 @@ class FilesManager extends React.Component<FilesManagerProps, FilesManagerState>
             showDeleteTagModal: false,
             showDeleteFileModal: false
         })
+    }
+
+    openFilePreview = (file: DjangoUserFile) => {
+        this.setState({ showPreviewModal: true, loadingPreview: true, previewError: false, filePreview: null })
+
+        ky.get(`${urlUserFilesCRUD}${file.id}/preview/`, {
+            signal: this.abortController.signal
+        }).json<UserFilePreviewResponse>().then((preview) => {
+            this.setState({ filePreview: preview, loadingPreview: false })
+        }).catch(() => {
+            this.setState({ loadingPreview: false, previewError: true })
+        })
+    }
+
+    closeFilePreview = () => {
+        this.setState({ showPreviewModal: false, filePreview: null, previewError: false })
+    }
+
+    getFilePreviewModal = () => {
+        const { intl } = this.props
+        const { filePreview, loadingPreview, previewError } = this.state
+        const file = filePreview?.file
+        const preview = filePreview?.preview
+        const metadataRows = file
+            ? [
+                [intl.formatMessage({ id: 'common.name' }), file.name],
+                [intl.formatMessage({ id: 'common.description' }), file.description || '—'],
+                [intl.formatMessage({ id: 'files.manager.table.type' }), file.file_type_label],
+                [intl.formatMessage({ id: 'files.manager.table.tag' }), file.tag || '—'],
+                [intl.formatMessage({ id: 'files.manager.table.institutions' }), file.institutions.join(', ') || '—'],
+                [intl.formatMessage({ id: 'files.manager.preview.tissue' }), file.tissue || '—'],
+                [intl.formatMessage({ id: 'files.manager.preview.visibility' }), intl.formatMessage({
+                    id: file.is_public ? 'files.manager.preview.public' : 'files.manager.preview.private'
+                })],
+                ...(file.is_cpg_site_id ? [[intl.formatMessage({ id: 'files.manager.preview.platform' }), String(file.platform ?? '—')]] : []),
+                ...file.survival_columns.map((tuple) => [
+                    intl.formatMessage({ id: 'files.manager.preview.survivalColumns' }),
+                    `${tuple.time_column} / ${tuple.event_column}`
+                ])
+            ]
+            : []
+
+        return (
+            <Modal
+                className='file-preview-modal'
+                open={this.state.showPreviewModal}
+                onClose={this.closeFilePreview}
+                centered={false}
+                closeIcon
+            >
+                <Header icon='eye' content={intl.formatMessage({ id: 'files.manager.preview.title' })} />
+                <Modal.Content scrolling>
+                    {loadingPreview && <Loader active inline='centered' content={intl.formatMessage({ id: 'files.manager.preview.loading' })} />}
+                    {previewError && <Message negative content={intl.formatMessage({ id: 'files.manager.preview.error' })} />}
+                    {file && (
+                        <>
+                            <Header as='h4'>{intl.formatMessage({ id: 'files.manager.preview.fileInformation' })}</Header>
+                            <Table definition compact stackable>
+                                <Table.Body>
+                                    {metadataRows.map(([label, value], index) => (
+                                        <Table.Row key={`${label}-${index}`}>
+                                            <Table.Cell>{label}</Table.Cell>
+                                            <Table.Cell>{value}</Table.Cell>
+                                        </Table.Row>
+                                    ))}
+                                </Table.Body>
+                            </Table>
+                        </>
+                    )}
+                    {preview && (
+                        <>
+                            <Header as='h4'>
+                                {intl.formatMessage(
+                                    { id: 'files.manager.preview.dataset' },
+                                    { rows: preview.total_rows, columns: preview.total_columns }
+                                )}
+                            </Header>
+                            <div className='file-preview-table-scroll'>
+                                <Table celled compact size='small' className='file-preview-table'>
+                                    <Table.Header>
+                                        <Table.Row>
+                                            {preview.columns.map((column, index) => <Table.HeaderCell key={`${column}-${index}`}>{column}</Table.HeaderCell>)}
+                                        </Table.Row>
+                                    </Table.Header>
+                                    <Table.Body>
+                                        {preview.rows.map((row, rowIndex) => (
+                                            <Table.Row key={rowIndex}>
+                                                {row.map((value, columnIndex) => (
+                                                    <Table.Cell key={columnIndex}>{value === null ? '' : String(value)}</Table.Cell>
+                                                ))}
+                                            </Table.Row>
+                                        ))}
+                                    </Table.Body>
+                                </Table>
+                            </div>
+                        </>
+                    )}
+                </Modal.Content>
+                <Modal.Actions>
+                    <Button onClick={this.closeFilePreview}>{intl.formatMessage({ id: 'common.close' })}</Button>
+                </Modal.Actions>
+            </Modal>
+        )
     }
 
     /**
@@ -766,6 +898,7 @@ class FilesManager extends React.Component<FilesManagerProps, FilesManagerState>
         // File deletion modal
         const { intl } = this.props
         const fileDeletionConfirmModal = this.getFileDeletionConfirmModals()
+        const filePreviewModal = this.getFilePreviewModal()
         const fileTypeOptions = getFileTypeSelectOptions(false)
         const selectedFileToShare = this.state.selectedFileToShare
         const tagOptions: DropdownItemProps[] = this.state.tags.map((tag) => {
@@ -784,6 +917,7 @@ class FilesManager extends React.Component<FilesManagerProps, FilesManagerState>
             <Base activeItem='files' wrapperClass='wrapper'>
                 {/* File deletion modal */}
                 {fileDeletionConfirmModal}
+                {filePreviewModal}
 
                 {selectedFileToShare && (
                     <SharedInstitutionsUserFile
@@ -900,6 +1034,13 @@ class FilesManager extends React.Component<FilesManagerProps, FilesManagerState>
                                             }
                                         </Table.Cell>
                                         <Table.Cell>
+                                            <Icon
+                                                name='eye'
+                                                className='clickable margin-left-5'
+                                                color='blue'
+                                                title={intl.formatMessage({ id: 'files.manager.preview.title' })}
+                                                onClick={() => this.openFilePreview(userFileRow)}
+                                            />
                                             {/* Extra information: */}
                                             <Icon
                                                 name='info'

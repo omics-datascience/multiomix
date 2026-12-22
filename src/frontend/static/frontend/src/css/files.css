@@ -2,7 +2,43 @@
     background-color: #ababab3d;
 }
 
+.ui.modal.file-preview-modal {
+    width: min(1100px, calc(100vw - 2rem)) !important;
+    max-width: calc(100vw - 1rem) !important;
+}
+
+.file-preview-modal > .content {
+    overflow-x: hidden !important;
+}
+
+.file-preview-table-scroll {
+    max-width: 100%;
+    max-height: 60vh;
+    overflow: auto;
+}
+
+.file-preview-table.ui.table {
+    width: max-content;
+    min-width: 100%;
+}
+
+.file-preview-table.ui.table th,
+.file-preview-table.ui.table td {
+    max-width: 18rem;
+    overflow-wrap: anywhere;
+}
+
 @media only screen and (max-width: 767.98px) {
+    .ui.modal.file-preview-modal {
+        width: calc(100vw - 1rem) !important;
+        max-width: calc(100vw - 1rem) !important;
+        margin: 0.5rem auto !important;
+    }
+
+    .file-preview-table-scroll {
+        max-height: 50vh;
+    }
+
     #files-app .files-app #files-manager-result-column > .ui.stackable.grid {
         margin-left: 0;
         margin-right: 0;
